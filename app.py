@@ -262,20 +262,21 @@ except Exception as exc:
 
 st.caption(f"Campione recente: {home['recent_matches']} gare per {match['home']} · {away['recent_matches']} per {match['away']}. Mercati calcolati sulla matrice Poisson.")
 
+
 st.divider()
 st.subheader("Confronto Poisson vs Dixon-Coles")
 
 st.caption(
-    f"Stesse lambda per entrambi i modelli · rho Dixon-Coles: {rho:.2f}"
+    f"Stesse lambda per entrambi i modelli · rho: {rho:.2f}"
 )
 
 comparison_rows = [
     ("1 · Vittoria casa", "home_win"),
     ("X · Pareggio", "draw"),
     ("2 · Vittoria trasferta", "away_win"),
-    ("1X · Casa o pareggio", None),
-    ("X2 · Pareggio o trasferta", None),
-    ("12 · Una delle due vince", None),
+    ("1X · Casa o pareggio", "1x"),
+    ("X2 · Pareggio o trasferta", "x2"),
+    ("12 · Una delle due vince", "12"),
     ("Over 1.5", "over_15"),
     ("Under 1.5", "under_15"),
     ("Over 2.5", "over_25"),
@@ -290,21 +291,21 @@ comparison_data = []
 
 for label, key in comparison_rows:
 
-    if key is not None:
-        poisson_value = pred[key]
-        dc_value = dc_pred[key]
-
-    elif label.startswith("1X"):
+    if key == "1x":
         poisson_value = pred["home_win"] + pred["draw"]
         dc_value = dc_pred["home_win"] + dc_pred["draw"]
 
-    elif label.startswith("X2"):
+    elif key == "x2":
         poisson_value = pred["draw"] + pred["away_win"]
         dc_value = dc_pred["draw"] + dc_pred["away_win"]
 
-    else:
+    elif key == "12":
         poisson_value = pred["home_win"] + pred["away_win"]
         dc_value = dc_pred["home_win"] + dc_pred["away_win"]
+
+    else:
+        poisson_value = pred[key]
+        dc_value = dc_pred[key]
 
     comparison_data.append({
         "Mercato": label,
@@ -324,6 +325,30 @@ st.dataframe(
     use_container_width=True,
     hide_index=True
 )
+
+st.caption(
+    "Delta positivo: Dixon-Coles assegna maggiore probabilità. "
+    "Delta negativo: probabilità inferiore rispetto a Poisson."
+)
+
+st.markdown("#### Top 10 risultati esatti · Dixon-Coles")
+
+dc_exact_scores = pd.DataFrame([
+    {
+        "Risultato": score,
+        "Probabilità": probability
+    }
+    for score, probability in dc_pred["top_scores"]
+])
+
+st.dataframe(
+    dc_exact_scores.style.format({
+        "Probabilità": "{:.2%}"
+    }),
+    use_container_width=True,
+    hide_index=True
+)
+
 
 st.caption(
     "Delta positivo: Dixon-Coles assegna maggiore probabilità. "
