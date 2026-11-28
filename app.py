@@ -360,7 +360,6 @@ dc_exact_scores = pd.DataFrame([
 ])
 
 st.dataframe(
-    st.dataframe(
     dc_exact_scores.style.format({
         "Probabilità": "{:.2%}"
     }),
