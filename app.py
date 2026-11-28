@@ -349,12 +349,6 @@ st.dataframe(
     hide_index=True
 )
 
-
-st.caption(
-    "Delta positivo: Dixon-Coles assegna maggiore probabilità. "
-    "Delta negativo: la probabilità diminuisce rispetto a Poisson."
-)
-
 st.markdown("#### Top 10 risultati esatti · Dixon-Coles")
 
 dc_exact_scores = pd.DataFrame([
