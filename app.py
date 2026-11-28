@@ -7,6 +7,7 @@ from football_predictor.provider import APIFootballProvider
 from football_predictor.model import predict_from_profiles, build_team_profile
 from football_predictor.storage import save_prediction
 from football_predictor.config import API_KEY, API_BASE_URL
+from football_predictor.dixon_coles import summarize_dixon_coles
 
 ROME = ZoneInfo("Europe/Rome")
 ACTIVE_STATUSES = {"NS", "TBD", "LIVE", "1H", "HT", "2H", "ET", "BT", "P", "SUSP", "INT"}
@@ -115,6 +116,20 @@ with st.sidebar:
     selected_day = st.selectbox("Giornata", calendar_days, format_func=lambda day: day.strftime("%A %d/%m/%Y"))
     st.caption("Da oggi ai prossimi 7 giorni.")
     max_matches = st.slider("Partite da caricare", 10, 500, 200, 10)
+    st.divider()
+    st.subheader("Modello Dixon-Coles")
+
+    rho = st.slider(
+        "Parametro rho",
+        min_value=-0.15,
+        max_value=0.04,
+        value=-0.08,
+        step=0.01,
+        help=(
+            "Correzione dei risultati a basso punteggio. "
+            "Valore iniziale provvisorio, da calibrare per campionato."
+        )
+    )
     if st.button("Aggiorna calendario"):
         st.cache_data.clear()
         st.rerun()
@@ -235,12 +250,105 @@ try:
         st.warning("Statistiche insufficienti per elaborare il pronostico.")
         st.stop()
     pred = predict_from_profiles(home, away)
+    dc_pred = summarize_dixon_coles(
+        lambda_home=pred["lambda_home"],
+        lambda_away=pred["lambda_away"],
+        rho=rho
+    )
 except Exception as exc:
     st.error(f"Impossibile elaborare la previsione: {exc}")
     st.info("Verifica disponibilità dei dati e copertura della competizione nel piano API.")
     st.stop()
 
 st.caption(f"Campione recente: {home['recent_matches']} gare per {match['home']} · {away['recent_matches']} per {match['away']}. Mercati calcolati sulla matrice Poisson.")
+
+st.divider()
+st.subheader("Confronto Poisson vs Dixon-Coles")
+
+st.caption(
+    f"Stesse lambda per entrambi i modelli · rho Dixon-Coles: {rho:.2f}"
+)
+
+comparison_rows = [
+    ("1 · Vittoria casa", "home_win"),
+    ("X · Pareggio", "draw"),
+    ("2 · Vittoria trasferta", "away_win"),
+    ("1X · Casa o pareggio", None),
+    ("X2 · Pareggio o trasferta", None),
+    ("12 · Una delle due vince", None),
+    ("Over 1.5", "over_15"),
+    ("Under 1.5", "under_15"),
+    ("Over 2.5", "over_25"),
+    ("Under 2.5", "under_25"),
+    ("Over 3.5", "over_35"),
+    ("Under 3.5", "under_35"),
+    ("Goal", "btts"),
+    ("No Goal", "no_btts"),
+]
+
+comparison_data = []
+
+for label, key in comparison_rows:
+
+    if key is not None:
+        poisson_value = pred[key]
+        dc_value = dc_pred[key]
+
+    elif label.startswith("1X"):
+        poisson_value = pred["home_win"] + pred["draw"]
+        dc_value = dc_pred["home_win"] + dc_pred["draw"]
+
+    elif label.startswith("X2"):
+        poisson_value = pred["draw"] + pred["away_win"]
+        dc_value = dc_pred["draw"] + dc_pred["away_win"]
+
+    else:
+        poisson_value = pred["home_win"] + pred["away_win"]
+        dc_value = dc_pred["home_win"] + dc_pred["away_win"]
+
+    comparison_data.append({
+        "Mercato": label,
+        "Poisson": poisson_value,
+        "Dixon-Coles": dc_value,
+        "Delta (pp)": (dc_value - poisson_value) * 100
+    })
+
+comparison_df = pd.DataFrame(comparison_data)
+
+st.dataframe(
+    comparison_df.style.format({
+        "Poisson": "{:.2%}",
+        "Dixon-Coles": "{:.2%}",
+        "Delta (pp)": "{:+.2f}"
+    }),
+    use_container_width=True,
+    hide_index=True
+)
+
+st.caption(
+    "Delta positivo: Dixon-Coles assegna maggiore probabilità. "
+    "Delta negativo: la probabilità diminuisce rispetto a Poisson."
+)
+
+st.markdown("#### Top 10 risultati esatti · Dixon-Coles")
+
+dc_exact_scores = pd.DataFrame([
+    {
+        "Risultato": score,
+        "Probabilità": probability
+    }
+    for score, probability in dc_pred["top_scores"]
+])
+
+st.dataframe(
+    st.dataframe(
+    dc_exact_scores.style.format({
+        "Probabilità": "{:.2%}"
+    }),
+    use_container_width=True,
+    hide_index=True
+)
+
 col1, col2, col3 = st.columns(3)
 col1.metric("λ gol casa", f"{pred['lambda_home']:.2f}")
 col2.metric("λ gol trasferta", f"{pred['lambda_away']:.2f}")
@@ -308,7 +416,12 @@ st.caption("In verde i risultati esatti con probabilità superiore al 10%.")
 
 if st.button("Salva questa previsione nello storico"):
     try:
-        save_prediction(match, pred)
+        combined_prediction = {
+            **pred,
+            "dixon_coles": dc_pred
+        }
+
+        save_prediction(match, combined_prediction)
         st.success("Previsione archiviata nello storico.")
     except Exception as exc:
         st.error(f"Errore durante il salvataggio: {exc}")
